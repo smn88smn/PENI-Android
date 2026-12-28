@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -51,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 
 private enum class PeniScreen { HOME, VOICE, LOCAL_AI, COMMANDS }
 
@@ -74,12 +76,16 @@ class MainActivity : ComponentActivity() {
     private var downloadId by mutableStateOf(0L)
     private var downloadManager: DownloadManager? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var isListening by mutableStateOf(false)
+    private var textToSpeech: TextToSpeech? = null
+    private var ttsReady by mutableStateOf(false)
+    private var ttsStatus by mutableStateOf("در حال آماده‌سازی صدای فارسی…")
     private var showModelConfirm by mutableStateOf(false)
 
     private val audioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startOfflineRecognition()
+        if (granted) startSpeechRecognition()
         else voiceStatus = "مجوز میکروفون داده نشد."
     }
 
@@ -87,6 +93,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         downloadManager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        initializeTextToSpeech()
         downloadId = getSharedPreferences("peni_settings", MODE_PRIVATE)
             .getLong("model_download_id", 0L)
         refreshAssistantStatus()
@@ -99,6 +106,8 @@ class MainActivity : ComponentActivity() {
                     assistantDetails = assistantDetails,
                     voiceStatus = voiceStatus,
                     recognizedText = recognizedText,
+                    isListening = isListening,
+                    ttsStatus = ttsStatus,
                     modelStatus = modelStatus,
                     modelProgress = modelProgress,
                     modelProgressText = modelProgressText,
@@ -108,6 +117,7 @@ class MainActivity : ComponentActivity() {
                     onSetDefaultAssistant = ::requestAssistantRole,
                     onRefresh = ::refreshAssistantStatus,
                     onStartVoice = ::requestVoice,
+                    onSpeakTest = ::speakTestPhrase,
                     onDownloadModel = { showModelConfirm = true },
                     onConfirmDownload = {
                         showModelConfirm = false
@@ -211,63 +221,60 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestVoice() {
-        if (speechRecognizer != null) {
-            runCatching { speechRecognizer?.cancel() }
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = null
-            voiceStatus = "شنیدن متوقف شد."
-            return
+        if (isListening) { stopSpeechRecognition("شنیدن متوقف شد."); return }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            audioPermission.launch(Manifest.permission.RECORD_AUDIO); return
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            voiceStatus = "تشخیص گفتار On-device به Android 12 یا بالاتر نیاز دارد."
-            return
-        }
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            voiceStatus = "موتور تشخیص گفتار On-device روی گوشی فعال نیست."
-            return
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
-            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
-            return
-        }
-        startOfflineRecognition()
+        startSpeechRecognition()
     }
 
-    private fun startOfflineRecognition() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            voiceStatus = "موتور تشخیص گفتار On-device در دسترس نیست."
+    private fun startSpeechRecognition() {
+        if (isListening) return
+        val online = SpeechRecognizer.isRecognitionAvailable(this)
+        val offline = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        if (!online && !offline) {
+            voiceStatus = "هیچ سرویس تشخیص گفتاری روی گوشی پیدا نشد. سرویس گفتار اندروید را نصب یا فعال کن."
             return
         }
+        startRecognizer(useOnDevice = !online && offline)
+    }
+
+    private fun startRecognizer(useOnDevice: Boolean) {
         try {
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            releaseSpeechRecognizer()
+            speechRecognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { voiceStatus = "گوش می‌دهم…" }
-                override fun onBeginningOfSpeech() { voiceStatus = "صدای شما دریافت شد…" }
+                override fun onReadyForSpeech(params: Bundle?) { isListening = true; voiceStatus = "گوش می‌دهم…" }
+                override fun onBeginningOfSpeech() { isListening = true; voiceStatus = "صدای شما دریافت شد…" }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { voiceStatus = "در حال پردازش آفلاین…" }
+                override fun onEndOfSpeech() { voiceStatus = "در حال تبدیل گفتار به متن…" }
                 override fun onError(error: Int) {
+                    isListening = false
                     voiceStatus = when (error) {
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "موتور گفتار برای پاسخ‌گویی زمان تمام کرد؛ این خطا ممکن است از سرویس تشخیص دستگاه باشد."
-                        SpeechRecognizer.ERROR_NETWORK -> "موتور تشخیص گفتار دستگاه خطای شبکه گزارش کرد؛ PENI خودش به اینترنت وصل نشده است."
-                        SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "ارتباط با سرویس تشخیص گفتار اندروید قطع شد (خطای ۱۱). موتور گفتار دستگاه باید دوباره راه‌اندازی شود."
+                        SpeechRecognizer.ERROR_AUDIO -> "خطا در دریافت صدای میکروفون."
+                        SpeechRecognizer.ERROR_CLIENT -> "سرویس تشخیص گفتار درخواست را نپذیرفت."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "مجوز میکروفون کافی نیست."
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "زبان فارسی توسط موتور گفتار دستگاه پشتیبانی نمی‌شود."
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "بسته زبان فارسی آفلاین نصب یا آماده نیست."
+                        SpeechRecognizer.ERROR_NETWORK -> "سرویس تشخیص گفتار به شبکه دسترسی ندارد."
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "زمان پاسخ سرویس تشخیص گفتار تمام شد."
                         SpeechRecognizer.ERROR_NO_MATCH -> "گفتار قابل تشخیصی دریافت نشد؛ دوباره تلاش کن."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "موتور گفتار مشغول است؛ چند لحظه بعد تلاش کن."
-                        SpeechRecognizer.ERROR_CLIENT -> "موتور گفتار درخواست را نپذیرفت؛ برنامه را یک‌بار ببند و باز کن."
-                        else -> "تشخیص گفتار انجام نشد. کد خطای Android: $error"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "موتور گفتار مشغول است؛ کمی بعد تلاش کن."
+                        SpeechRecognizer.ERROR_SERVER -> "سرویس تشخیص گفتار خطای داخلی داد."
+                        SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "ارتباط با سرویس تشخیص گفتار قطع شد."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "صدایی دریافت نشد."
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "زبان فارسی توسط سرویس فعلی پشتیبانی نمی‌شود."
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "بسته زبان فارسی برای این سرویس آماده نیست."
+                        else -> "تشخیص گفتار ناموفق بود؛ کد خطای Android: $error"
                     }
+                    releaseSpeechRecognizer()
                 }
                 override fun onResults(results: Bundle?) {
-                    recognizedText = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull().orEmpty()
-                    voiceStatus = if (recognizedText.isBlank()) "گفتاری تشخیص داده نشد."
-                    else "گفتار دریافت شد؛ فعلاً به موتور گفت‌وگوی محلی وصل نیست."
+                    recognizedText = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    isListening = false
+                    voiceStatus = if (recognizedText.isBlank()) "متنی از گفتار دریافت نشد." else "گفتار به متن تبدیل شد."
+                    releaseSpeechRecognizer()
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -275,14 +282,54 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             }
-            voiceStatus = "در حال آماده‌سازی میکروفون…"
+            isListening = true
+            voiceStatus = "در حال راه‌اندازی موتور تشخیص گفتار…"
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
+            isListening = false
+            releaseSpeechRecognizer()
             voiceStatus = "راه‌اندازی موتور گفتار ناموفق بود: ${e.message ?: "خطای نامشخص"}"
         }
+    }
+
+    private fun stopSpeechRecognition(message: String) {
+        releaseSpeechRecognizer()
+        isListening = false
+        voiceStatus = message
+    }
+
+    private fun releaseSpeechRecognizer() {
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+    }
+
+    private fun initializeTextToSpeech() {
+        textToSpeech = TextToSpeech(this) { result ->
+            if (result != TextToSpeech.SUCCESS) {
+                ttsReady = false
+                ttsStatus = "موتور تبدیل متن به گفتار راه‌اندازی نشد."
+                return@TextToSpeech
+            }
+            val language = textToSpeech?.setLanguage(Locale("fa", "IR")) ?: TextToSpeech.ERROR
+            ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
+                language != TextToSpeech.LANG_NOT_SUPPORTED && language >= TextToSpeech.LANG_AVAILABLE
+            ttsStatus = if (ttsReady) "صدای فارسی آماده است."
+                else "صدای فارسی نصب یا پشتیبانی نمی‌شود؛ داده زبان فارسی را در تنظیمات TTS نصب کن."
+        }
+    }
+
+    private fun speakTestPhrase() {
+        if (!ttsReady || textToSpeech == null) {
+            ttsStatus = "صدای فارسی آماده نیست؛ موتور و داده‌های گفتار گوشی را بررسی کن."
+            return
+        }
+        textToSpeech?.speak("سلام، من پنی هستم. صدای من آماده است.", TextToSpeech.QUEUE_FLUSH, null, "peni-test")
     }
 
     private fun modelFile(): File {
@@ -440,8 +487,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        releaseSpeechRecognizer()
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
+        textToSpeech = null
         super.onDestroy()
     }
 }
@@ -461,16 +510,15 @@ private fun PeniTheme(content: @Composable () -> Unit) {
 @Composable
 private fun PeniApp(
     screen: PeniScreen, assistantStatus: String, assistantDetails: String,
-    voiceStatus: String, recognizedText: String, modelStatus: String,
+    voiceStatus: String, recognizedText: String, isListening: Boolean, ttsStatus: String, modelStatus: String,
     modelProgress: Float, modelProgressText: String, modelReady: Boolean,
     showModelConfirm: Boolean, onNavigate: (PeniScreen) -> Unit,
     onSetDefaultAssistant: () -> Unit, onRefresh: () -> Unit,
-    onStartVoice: () -> Unit, onDownloadModel: () -> Unit,
+    onStartVoice: () -> Unit, onSpeakTest: () -> Unit, onDownloadModel: () -> Unit,
     onConfirmDownload: () -> Unit, onDismissDownload: () -> Unit,
     onCancelDownload: () -> Unit, onOpenSettings: () -> Unit,
     onOpenDialer: () -> Unit, onOpenAppInfo: () -> Unit
 ) {
-    var voiceButtonOn by remember { mutableStateOf(false) }
     val pulse = rememberInfiniteTransition(label = "peniGlow")
     val glowAlpha by pulse.animateFloat(
         initialValue = 0.24f, targetValue = 0.72f,
@@ -551,24 +599,27 @@ private fun PeniApp(
                         Box(Modifier.size(182.dp).border(1.dp, Color(0x6675DCD8), CircleShape)
                             .background(Brush.radialGradient(listOf(Color(0x553D66C9), Color(0xFF101629), Color(0xFF080B14))), CircleShape))
                         Button(onClick = {
-                            voiceButtonOn = !voiceButtonOn
                             onStartVoice()
                         }, modifier = Modifier.size(112.dp), shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = if (voiceButtonOn) Color(0xFF9B5CFF) else Color(0xFF536FF0))) {
-                            Text(if (voiceButtonOn) "■" else "●", color = Color.White, fontSize = 34.sp)
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color(0xFF9B5CFF) else Color(0xFF536FF0))) {
+                            Text(if (isListening) "■" else "●", color = Color.White, fontSize = 34.sp)
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text(if (voiceButtonOn) "PENI IS LISTENING" else "TAP TO SPEAK",
+                    Text(if (isListening) "PENI IS LISTENING" else "TAP TO SPEAK",
                         color = Color.White, fontSize = 15.sp, letterSpacing = 2.sp)
                     Text(voiceStatus, color = Color(0xFF9AA8C8), fontSize = 12.sp,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
                     Spacer(Modifier.height(20.dp))
                     GlassPanel("گفتار شناسایی‌شده",
                         if (recognizedText.isBlank()) "هنوز متنی دریافت نشده است." else recognizedText,
-                        "در این نسخه موتور گفتار اندروید استفاده می‌شود؛ Whisper هنوز متصل نشده است.")
+                        "تشخیص گفتار از سرویس پیش‌فرض گوشی استفاده می‌کند؛ اگر موجود نباشد موتور آفلاین امتحان می‌شود.")
+                    Spacer(Modifier.height(12.dp))
+                    GlassPanel("صدای پاسخ PENI", ttsStatus, "خروجی صوتی با موتور TextToSpeech اندروید انجام می‌شود.")
+                    Spacer(Modifier.height(10.dp))
+                    GlowAction("آزمایش صدای فارسی", onSpeakTest)
                     Spacer(Modifier.height(20.dp))
-                    GlassAction("بازگشت به خانه", { voiceButtonOn = false; onNavigate(PeniScreen.HOME) })
+                    GlassAction("بازگشت به خانه", { onNavigate(PeniScreen.HOME) })
                 }
                 PeniScreen.LOCAL_AI -> {
                     Text("LOCAL MODEL", color = Color(0xFF8EA0C8), fontSize = 10.sp, letterSpacing = 3.sp)
