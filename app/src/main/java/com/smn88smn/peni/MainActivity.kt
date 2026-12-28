@@ -521,7 +521,7 @@ private fun PeniApp(
                         Box(Modifier.size(214.dp).border(2.dp, Color(0x665F8CFF).copy(alpha = glowAlpha), CircleShape)
                             .background(Brush.radialGradient(listOf(Color(0x553D6BFF), Color.Transparent)), CircleShape))
                         Box(Modifier.size(178.dp).border(1.dp, Color(0x8879D9E9), CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0xCC253C70), Color(0xFF10172B), Color(0xFF090D18)), CircleShape), CircleShape))
+                            .background(Brush.radialGradient(listOf(Color(0xCC253C70), Color(0xFF10172B), Color(0xFF090D18))), CircleShape))
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("P", color = Color.White, fontSize = 82.sp, fontWeight = FontWeight.ExtraLight)
                             Text("READY TO ASSIST", color = Color(0xFF9DE5DF), fontSize = 9.sp, letterSpacing = 2.sp)
@@ -549,7 +549,7 @@ private fun PeniApp(
                     Box(Modifier.size(226.dp), contentAlignment = Alignment.Center) {
                         Box(Modifier.size(220.dp).border(2.dp, Color(0x665B83FF).copy(alpha = glowAlpha), CircleShape))
                         Box(Modifier.size(182.dp).border(1.dp, Color(0x6675DCD8), CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0x553D66C9), Color(0xFF101629), Color(0xFF080B14)), CircleShape), CircleShape))
+                            .background(Brush.radialGradient(listOf(Color(0x553D66C9), Color(0xFF101629), Color(0xFF080B14))), CircleShape))
                         Button(onClick = {
                             voiceButtonOn = !voiceButtonOn
                             onStartVoice()
