@@ -19,6 +19,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -206,12 +211,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestVoice() {
+        if (speechRecognizer != null) {
+            runCatching { speechRecognizer?.cancel() }
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+            voiceStatus = "شنیدن متوقف شد."
+            return
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             voiceStatus = "تشخیص گفتار On-device به Android 12 یا بالاتر نیاز دارد."
             return
         }
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            voiceStatus = "هیچ موتور تشخیص گفتار On-device روی گوشی فعال نیست."
+            voiceStatus = "موتور تشخیص گفتار On-device روی گوشی فعال نیست."
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -458,114 +470,175 @@ private fun PeniApp(
     onCancelDownload: () -> Unit, onOpenSettings: () -> Unit,
     onOpenDialer: () -> Unit, onOpenAppInfo: () -> Unit
 ) {
+    var voiceButtonOn by remember { mutableStateOf(false) }
+    val pulse = rememberInfiniteTransition(label = "peniGlow")
+    val glowAlpha by pulse.animateFloat(
+        initialValue = 0.24f, targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
+        label = "glowAlpha"
+    )
     if (showModelConfirm) {
         AlertDialog(
             onDismissRequest = onDismissDownload,
             title = { Text("دریافت مدل محلی") },
-            text = { Text("حجم فایل حدود ۱.۲۸ گیگابایت است. پیش از شروع، فضای خالی کافی و اتصال اینترنت پایدار داشته باش. دریافت ممکن است از اینترنت همراه استفاده کند. ادامه می‌دهی؟") },
+            text = { Text("حجم مدل حدود ۱.۲۸ گیگابایت است. فضای خالی کافی و اتصال پایدار لازم است. ادامه می‌دهی؟") },
             confirmButton = { TextButton(onClick = onConfirmDownload) { Text("شروع دریافت") } },
-            dismissButton = { TextButton(onClick = onDismissDownload) { Text("فعلاً نه") } }
+            dismissButton = { TextButton(onClick = onDismissDownload) { Text("انصراف") } }
         )
     }
-    val title = when (screen) {
+    val pageTitle = when (screen) {
         PeniScreen.HOME -> "PENI"
-        PeniScreen.VOICE -> "صوت و مکالمه"
-        PeniScreen.LOCAL_AI -> "هوش محلی"
-        PeniScreen.COMMANDS -> "فرمان‌های دستگاه"
+        PeniScreen.VOICE -> "VOICE"
+        PeniScreen.LOCAL_AI -> "LOCAL INTELLIGENCE"
+        PeniScreen.COMMANDS -> "SYSTEM BRIDGE"
     }
-    Surface(Modifier.fillMaxSize(), color = Color(0xFF070910)) {
+    Box(Modifier.fillMaxSize().background(
+        Brush.verticalGradient(listOf(Color(0xFF11152B), Color(0xFF070910), Color(0xFF03040A)))
+    )) {
+        Box(Modifier.align(Alignment.TopStart).size(260.dp)
+            .background(Brush.radialGradient(listOf(Color(0x553C63FF), Color.Transparent))))
+        Box(Modifier.align(Alignment.BottomEnd).size(300.dp)
+            .background(Brush.radialGradient(listOf(Color(0x444DDBD1), Color.Transparent))))
         Column(
-            Modifier.fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF10182B), Color(0xFF070910), Color(0xFF05060A))))
-                .statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                Text("OFFLINE CORE", color = Color(0xFF9DE5DF), fontSize = 10.sp,
-                    modifier = Modifier.border(1.dp, Color(0xFF34415D), CircleShape).padding(horizontal = 12.dp, vertical = 8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("P E N I", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("PERSONAL INTELLIGENCE", color = Color(0xFF8290B7), fontSize = 9.sp, letterSpacing = 2.sp)
+                }
+                Text("V0.4 PREVIEW", color = Color(0xFF8DE4DE), fontSize = 9.sp,
+                    modifier = Modifier.border(1.dp, Color(0x665D91B8), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp))
             }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(25.dp))
             when (screen) {
                 PeniScreen.HOME -> {
-                    Box(Modifier.size(190.dp).border(1.dp, Color(0xFF5269A7), CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFF273B70), Color(0xFF10182E), Color(0xFF0B0F1B))), CircleShape),
-                        contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(218.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(214.dp).border(2.dp, Color(0x665F8CFF).copy(alpha = glowAlpha), CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0x553D6BFF), Color.Transparent)), CircleShape))
+                        Box(Modifier.size(178.dp).border(1.dp, Color(0x8879D9E9), CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0xCC253C70), Color(0xFF10172B), Color(0xFF090D18)), CircleShape), CircleShape))
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("P", color = Color.White, fontSize = 76.sp, fontWeight = FontWeight.Light)
-                            Text("READY", color = Color(0xFF9DE5DF), letterSpacing = 4.sp, fontSize = 10.sp)
+                            Text("P", color = Color.White, fontSize = 82.sp, fontWeight = FontWeight.ExtraLight)
+                            Text("READY TO ASSIST", color = Color(0xFF9DE5DF), fontSize = 9.sp, letterSpacing = 2.sp)
                         }
                     }
-                    Spacer(Modifier.height(24.dp))
-                    Text("سلام، من PENI هستم", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-                    Text("دستیار هوشمند محلی تو", color = Color(0xFF9AA7C4), modifier = Modifier.padding(top = 8.dp))
-                    Spacer(Modifier.height(24.dp))
-                    InfoCard("وضعیت دستیار", assistantStatus + "\n" + assistantDetails)
-                    Spacer(Modifier.height(12.dp))
-                    PrimaryButton("تنظیم PENI به‌عنوان دستیار", onSetDefaultAssistant)
-                    Spacer(Modifier.height(8.dp))
-                    SecondaryButton("بررسی وضعیت دستیار", onRefresh)
+                    Spacer(Modifier.height(15.dp))
+                    Text("سلام، من PENI هستم", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    Text("دستیار شخصی با تمرکز بر حریم خصوصی", color = Color(0xFF9AA8C8), fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp), textAlign = TextAlign.Center)
                     Spacer(Modifier.height(22.dp))
-                    Text("بخش‌های PENI", color = Color(0xFF9AA7C4), fontSize = 13.sp)
+                    GlassPanel("وضعیت دستیار", assistantStatus, assistantDetails)
                     Spacer(Modifier.height(10.dp))
-                    NavButton("🎙  صوت و مکالمه", "تشخیص گفتار On-device اندروید", PeniScreen.VOICE, onNavigate)
-                    NavButton("✧  هوش محلی", "دریافت مدل پیشنهادی داخل برنامه", PeniScreen.LOCAL_AI, onNavigate)
-                    NavButton("⌘  فرمان‌ها", "بازکردن ابزارهای امن اندروید", PeniScreen.COMMANDS, onNavigate)
-                    Spacer(Modifier.height(18.dp))
-                    SecondaryButton("اطلاعات و مجوزهای PENI", onOpenAppInfo)
-                    Text("PENI V0.3.0 • ANDROID", color = Color(0xFF59647D), fontSize = 9.sp, modifier = Modifier.padding(top = 20.dp))
+                    GlowAction("تنظیم PENI به‌عنوان دستیار پیش‌فرض", onSetDefaultAssistant)
+                    GlassAction("بررسی دوباره وضعیت", onRefresh)
+                    Spacer(Modifier.height(20.dp))
+                    GlassAction("◉   کنترل صوتی", { onNavigate(PeniScreen.VOICE) })
+                    GlassAction("✧   هوش مصنوعی محلی", { onNavigate(PeniScreen.LOCAL_AI) })
+                    GlassAction("⌘   اتصال به امکانات گوشی", { onNavigate(PeniScreen.COMMANDS) })
+                    TextButton(onClick = onOpenAppInfo) { Text("مجوزها و اطلاعات برنامه", color = Color(0xFF8795B7)) }
                 }
                 PeniScreen.VOICE -> {
-                    InfoCard("وضعیت موتور صوتی", voiceStatus)
-                    Spacer(Modifier.height(14.dp))
-                    PrimaryButton("شروع شنیدن آفلاین", onStartVoice)
-                    Spacer(Modifier.height(12.dp))
-                    InfoCard("متن تشخیص‌داده‌شده", if (recognizedText.isBlank()) "هنوز گفتاری ثبت نشده است." else recognizedText)
-                    Spacer(Modifier.height(14.dp))
-                    Text("تشخیص گفتار دستگاه از اجرای مدل مکالمه جداست. اگر بسته فارسی آفلاین نصب نباشد، خطای دقیق‌تری نشان داده می‌شود.",
-                        color = Color(0xFF9AA7C4), fontSize = 12.sp, lineHeight = 20.sp)
+                    Spacer(Modifier.height(24.dp))
+                    Text("VOICE CONTROL", color = Color(0xFF8EA0C8), fontSize = 10.sp, letterSpacing = 3.sp)
+                    Spacer(Modifier.height(28.dp))
+                    Box(Modifier.size(226.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(220.dp).border(2.dp, Color(0x665B83FF).copy(alpha = glowAlpha), CircleShape))
+                        Box(Modifier.size(182.dp).border(1.dp, Color(0x6675DCD8), CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0x553D66C9), Color(0xFF101629), Color(0xFF080B14)), CircleShape), CircleShape))
+                        Button(onClick = {
+                            voiceButtonOn = !voiceButtonOn
+                            onStartVoice()
+                        }, modifier = Modifier.size(112.dp), shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (voiceButtonOn) Color(0xFF9B5CFF) else Color(0xFF536FF0))) {
+                            Text(if (voiceButtonOn) "■" else "●", color = Color.White, fontSize = 34.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Text(if (voiceButtonOn) "PENI IS LISTENING" else "TAP TO SPEAK",
+                        color = Color.White, fontSize = 15.sp, letterSpacing = 2.sp)
+                    Text(voiceStatus, color = Color(0xFF9AA8C8), fontSize = 12.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
                     Spacer(Modifier.height(20.dp))
-                    SecondaryButton("بازگشت", { onNavigate(PeniScreen.HOME) })
+                    GlassPanel("گفتار شناسایی‌شده",
+                        if (recognizedText.isBlank()) "هنوز متنی دریافت نشده است." else recognizedText,
+                        "در این نسخه موتور گفتار اندروید استفاده می‌شود؛ Whisper هنوز متصل نشده است.")
+                    Spacer(Modifier.height(20.dp))
+                    GlassAction("بازگشت به خانه", { voiceButtonOn = false; onNavigate(PeniScreen.HOME) })
                 }
                 PeniScreen.LOCAL_AI -> {
-                    InfoCard("مدل پیشنهادی", "Qwen3 1.7B • Q4_K_M\nحجم دانلود: حدود ۱.۲۸ گیگابایت")
+                    Text("LOCAL MODEL", color = Color(0xFF8EA0C8), fontSize = 10.sp, letterSpacing = 3.sp)
+                    Spacer(Modifier.height(18.dp))
+                    GlassPanel("Qwen3 1.7B • Q4_K_M", "حجم تقریبی ۱.۲۸ گیگابایت",
+                        "دانلود مدل فعال است؛ موتور اجرای GGUF هنوز به چت متصل نشده است.")
                     Spacer(Modifier.height(12.dp))
-                    InfoCard("وضعیت مدل", modelStatus)
+                    GlassPanel("وضعیت مدل", modelStatus, modelProgressText)
                     if (modelProgress > 0f || modelProgressText.isNotBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(progress = { modelProgress }, modifier = Modifier.fillMaxWidth())
-                        Text(modelProgressText, color = Color(0xFF9AA7C4), fontSize = 11.sp)
+                        Spacer(Modifier.height(14.dp))
+                        LinearProgressIndicator(progress = { modelProgress }, modifier = Modifier.fillMaxWidth(),
+                            color = Color(0xFF7B8EFF), trackColor = Color(0xFF28314A))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    if (modelReady) {
-                        PrimaryButton("مدل دریافت شده است", {})
-                        Text("صحت فایل بررسی شده؛ اتصال موتور استنتاج در مرحله بعدی توسعه تکمیل می‌شود.",
-                            color = Color(0xFF9AA7C4), fontSize = 12.sp, lineHeight = 20.sp)
-                    } else if (modelProgress > 0f && modelProgress < 1f) {
-                        PrimaryButton("لغو دریافت", onCancelDownload)
-                    } else {
-                        PrimaryButton("دریافت مدل داخل PENI", onDownloadModel)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text("مدل از مخزن عمومی Hugging Face دریافت می‌شود. پس از دریافت، فایل در فضای اختصاصی برنامه می‌ماند و برای استفاده آفلاین به اینترنت نیاز ندارد. در این نسخه هنوز موتور اجرای مدل به رابط چت وصل نشده است.",
-                        color = Color(0xFF9AA7C4), fontSize = 12.sp, lineHeight = 20.sp)
+                    Spacer(Modifier.height(16.dp))
+                    if (modelReady) GlowAction("مدل روی دستگاه موجود است", {})
+                    else if (modelProgress > 0f && modelProgress < 1f) GlowAction("لغو دریافت مدل", onCancelDownload)
+                    else GlowAction("دریافت مدل پیشنهادی", onDownloadModel)
                     Spacer(Modifier.height(20.dp))
-                    SecondaryButton("بازگشت", { onNavigate(PeniScreen.HOME) })
+                    GlassAction("بازگشت به خانه", { onNavigate(PeniScreen.HOME) })
                 }
                 PeniScreen.COMMANDS -> {
-                    Text("فرمان‌های قابل اجرا", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
-                    NavButton("باز کردن تنظیمات اندروید", "اجرای صفحه تنظیمات سیستم", PeniScreen.COMMANDS) { onOpenSettings() }
-                    NavButton("باز کردن شماره‌گیر", "فقط باز کردن شماره‌گیر؛ بدون تماس خودکار", PeniScreen.COMMANDS) { onOpenDialer() }
-                    NavButton("اطلاعات برنامه PENI", "مدیریت مجوزها و فضای ذخیره‌سازی", PeniScreen.COMMANDS) { onOpenAppInfo() }
-                    Spacer(Modifier.height(14.dp))
-                    Text("این فرمان‌ها با Intent رسمی اندروید اجرا می‌شوند.", color = Color(0xFF9AA7C4), fontSize = 12.sp, lineHeight = 20.sp)
+                    Text("SYSTEM BRIDGE", color = Color(0xFF8EA0C8), fontSize = 10.sp, letterSpacing = 3.sp)
+                    Spacer(Modifier.height(18.dp))
+                    GlassAction("باز کردن تنظیمات اندروید", onOpenSettings)
+                    GlassAction("باز کردن شماره‌گیر", onOpenDialer)
+                    GlassAction("اطلاعات و مجوزهای PENI", onOpenAppInfo)
                     Spacer(Modifier.height(20.dp))
-                    SecondaryButton("بازگشت", { onNavigate(PeniScreen.HOME) })
+                    GlassPanel("امنیت", "فرمان‌ها از مسیرهای رسمی اندروید اجرا می‌شوند.",
+                        "PENI قفل صفحه یا محدودیت‌های امنیتی سیستم را دور نمی‌زند.")
+                    Spacer(Modifier.height(20.dp))
+                    GlassAction("بازگشت به خانه", { onNavigate(PeniScreen.HOME) })
                 }
             }
+            Spacer(Modifier.height(20.dp))
+            Text(pageTitle, color = Color(0xFF46516D), fontSize = 8.sp, letterSpacing = 3.sp)
         }
+    }
+}
+
+@Composable
+private fun GlassPanel(title: String, body: String, detail: String) {
+    Column(Modifier.fillMaxWidth().border(1.dp, Color(0x665E75A8), RoundedCornerShape(22.dp))
+        .background(Color(0x99131B2D), RoundedCornerShape(22.dp)).padding(17.dp)) {
+        Text(title, color = Color(0xFF9BAAD0), fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(body, color = Color.White, fontSize = 14.sp, lineHeight = 22.sp)
+        if (detail.isNotBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(detail, color = Color(0xFF8998B8), fontSize = 11.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun GlowAction(text: String, onClick: () -> Unit) {
+    Button(onClick, Modifier.fillMaxWidth().padding(vertical = 5.dp).heightIn(min = 54.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF596FE8))) {
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun GlassAction(text: String, onClick: () -> Unit) {
+    OutlinedButton(onClick, Modifier.fillMaxWidth().padding(vertical = 5.dp).heightIn(min = 52.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x665C75A7)),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x66141D30),
+            contentColor = Color(0xFFE5ECFF))) {
+        Text(text, textAlign = TextAlign.Center)
     }
 }
 
